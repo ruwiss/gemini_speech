@@ -137,6 +137,8 @@ class GeminiSpeech(QObject):
         self.style = "toggle"
         self.transcription = "smart"
         self.microphone = ""
+        self.dictation_language = ""
+        self.enhance_audio = True
         self._hold_shortcut = ""
         self._hold_seen = False
         self._hold_up = 0
@@ -264,7 +266,7 @@ class GeminiSpeech(QObject):
         self.keys.stop()
         self.settings.set_values(
             self.api_key, self.shortcut, self.translate, self.language, self.cancel, self.dictionary,
-            self.style, self.transcription, self.microphone,
+            self.style, self.transcription, self.microphone, self.dictation_language, self.enhance_audio,
         )
         self.settings.show()
         self.settings.raise_()
@@ -285,7 +287,8 @@ class GeminiSpeech(QObject):
         else:
             self.keys.stop()
 
-    def save_settings(self, api_key, record, translate, language, cancel, dictionary_words, style, transcription, microphone):
+    def save_settings(self, api_key, record, translate, language, cancel, dictionary_words,
+                      style, transcription, microphone, dictation_language="", enhance_audio=True):
         self.api_key = api_key.strip()
         self.shortcut = record
         self.translate = translate
@@ -296,6 +299,8 @@ class GeminiSpeech(QObject):
         self.transcription = transcription if transcription in ("smart", "verbatim") else "smart"
         self._transcript_actions[self.transcription].setChecked(True)
         self.microphone = microphone or ""
+        self.dictation_language = dictation_language
+        self.enhance_audio = enhance_audio
         self._store()
         self.settings.shortcut.owned = record
         self.settings.translate.owned = translate
@@ -329,7 +334,17 @@ class GeminiSpeech(QObject):
             and warm._key == self.api_key
             and not warm._language
             and warm._mode == self._transcription_mode()
+            and warm._dictation_language == self.dictation_language
+            and warm._enhance_audio == self.enhance_audio
         )
+
+    def _open_dictation(self):
+        live = speech.LiveSession(
+            self.api_key, mode=self._transcription_mode(),
+            dictation_language=self.dictation_language, enhance_audio=self.enhance_audio,
+        )
+        live.open()
+        return live
 
     def _ensure_warm(self):
         if self._quitting or not self.api_key or self._live is not None:
@@ -339,8 +354,7 @@ class GeminiSpeech(QObject):
             return
         if warm is not None:
             warm.cancel()
-        self._warm = speech.LiveSession(self.api_key, mode=self._transcription_mode())
-        self._warm.open()
+        self._warm = self._open_dictation()
 
     def _take_live(self):
         warm = self._warm
@@ -348,8 +362,7 @@ class GeminiSpeech(QObject):
         if not self._warm_matches(warm):
             if warm is not None:
                 warm.cancel()
-            warm = speech.LiveSession(self.api_key, mode=self._transcription_mode())
-            warm.open()
+            warm = self._open_dictation()
         return warm
 
     def toggle(self, mode="record", hold=False):
@@ -370,7 +383,7 @@ class GeminiSpeech(QObject):
             desktop.remember_focus()
             note("opening live session")
             if mode == "translate":
-                self._live = speech.LiveSession(self.api_key, self.language)
+                self._live = speech.LiveSession(self.api_key, self.language, enhance_audio=self.enhance_audio)
                 self._live.open()
             else:
                 self._live = self._take_live()
@@ -636,6 +649,10 @@ class GeminiSpeech(QObject):
             self.transcription = data["transcription"]
         if data.get("microphone"):
             self.microphone = data["microphone"]
+        if data.get("dictation_language") == "tr-TR":
+            self.dictation_language = "tr-TR"
+        if isinstance(data.get("enhance_audio"), bool):
+            self.enhance_audio = data["enhance_audio"]
 
     def _store(self):
         os.makedirs(os.path.dirname(paths.config_path()), exist_ok=True)
@@ -650,6 +667,8 @@ class GeminiSpeech(QObject):
                 "style": self.style,
                 "transcription": self.transcription,
                 "microphone": self.microphone,
+                "dictation_language": self.dictation_language,
+                "enhance_audio": self.enhance_audio,
             }, ensure_ascii=False)
         )
 

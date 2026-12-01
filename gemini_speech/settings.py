@@ -1,7 +1,7 @@
 from PyQt6.QtCore import Qt, QSize, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices, QIcon
 from PyQt6.QtWidgets import (
-    QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -13,7 +13,7 @@ from . import paths
 
 _STYLE = (
     "QDialog { background: #17191e; }"
-    "QLabel { color: #e7e9ee; font-size: 13px; }"
+    "QLabel, QCheckBox { color: #e7e9ee; font-size: 13px; }"
     "QLineEdit, QComboBox, QListWidget { background: #242830; color: #f2f4f8;"
     " border: 1px solid #3c4250; border-radius: 8px; padding: 8px 10px; }"
     "QComboBox QAbstractItemView, QListWidget { background: #242830; color: #f2f4f8;"
@@ -52,6 +52,7 @@ TRANSCRIPTION_MODES = (
     ("Smart", "smart"),
     ("Doğal", "verbatim"),
 )
+DICTATION_LANGUAGES = (("Automatic", ""), ("Türkçe", "tr-TR"))
 
 
 class VersionLink(QLabel):
@@ -287,10 +288,15 @@ class Settings(QDialog):
         self.transcription = QComboBox()
         for label, mode in TRANSCRIPTION_MODES:
             self.transcription.addItem(label, mode)
+        self.dictation_language = QComboBox()
+        for label, code in DICTATION_LANGUAGES:
+            self.dictation_language.addItem(label, code)
         self.microphone = QComboBox()
         self.microphone.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.microphone.setMinimumContentsLength(18)
         self._microphone_id = ""
+        self.enhance_audio = QCheckBox("Improve quiet speech")
+        self.enhance_audio.setChecked(True)
         self.cancel = ShortcutField(allow_bare=True)
         self._dictionary_button = QPushButton("Open")
         self._dictionary_button.setObjectName("secondary")
@@ -300,9 +306,11 @@ class Settings(QDialog):
         form.addRow("Record", self.shortcut)
         form.addRow("Translate", self.translate)
         form.addRow("Keys", self.style)
-        form.addRow("Language", self.language)
+        form.addRow("Translation language", self.language)
+        form.addRow("Dictation language", self.dictation_language)
         form.addRow("Transcript", self.transcription)
         form.addRow("Microphone", self.microphone)
+        form.addRow("Audio", self.enhance_audio)
         form.addRow("Cancel", self.cancel)
         form.addRow("Dictionary", self._dictionary_button)
         self._save_button = QPushButton("Save")
@@ -320,7 +328,8 @@ class Settings(QDialog):
         layout.addWidget(hint)
         layout.addWidget(VersionLink())
 
-    def set_values(self, api_key, shortcut, translate, language, cancel, dictionary_words, style, transcription, microphone):
+    def set_values(self, api_key, shortcut, translate, language, cancel, dictionary_words,
+                   style, transcription, microphone, dictation_language="", enhance_audio=True):
         self.api_key.setText(api_key)
         self.shortcut.owned = shortcut
         self.translate.owned = translate
@@ -333,6 +342,9 @@ class Settings(QDialog):
         style_index = self.style.findData(style if style in ("hold", "toggle") else "toggle")
         self.style.setCurrentIndex(style_index if style_index >= 0 else 0)
         self.set_transcription(transcription)
+        dictation_index = self.dictation_language.findData(dictation_language)
+        self.dictation_language.setCurrentIndex(max(0, dictation_index))
+        self.enhance_audio.setChecked(enhance_audio)
         self._microphone_id = microphone or ""
         self._fill_mics(self._microphone_id)
         self._pairs = dictionary.normalize(dictionary_words)
@@ -405,7 +417,10 @@ class Settings(QDialog):
             QMessageBox.warning(self, messages.SHORTCUT_TITLE, cancel_reason)
             return
         self._microphone_id = microphone
-        self._on_save(key, record, translate, language, cancel, self._pairs, style, transcription, microphone)
+        self._on_save(
+            key, record, translate, language, cancel, self._pairs, style, transcription, microphone,
+            self.dictation_language.currentData() or "", self.enhance_audio.isChecked(),
+        )
         self._save_button.setText("Saved")
         QTimer.singleShot(1500, lambda: self._save_button.setText("Save"))
 

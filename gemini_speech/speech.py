@@ -9,6 +9,7 @@ import threading
 import urllib.parse
 
 from . import messages
+from .audio_processing import SpeechInput
 
 HOST = "generativelanguage.googleapis.com"
 PATH = (
@@ -24,16 +25,20 @@ MIME = "audio/pcm;rate=16000"
 
 
 class LiveSession:
-    def __init__(self, api_key, language="", mode="SMART"):
+    def __init__(self, api_key, language="", mode="SMART", *, dictation_language="",
+                 enhance_audio=True):
         self._key = (api_key or "").strip()
         self._language = (language or "").strip()
         self._mode = "VERBATIM" if str(mode).strip().upper() == "VERBATIM" else "SMART"
+        self._dictation_language = dictation_language
+        self._enhance_audio = enhance_audio
         self._lock = threading.Lock()
         self._queue = queue.Queue()
         self._thread = None
         self._sock = None
         self._buf = bytearray()
         self._finals = []
+        self._smart_text = None
         self._interim = ""
         self._sent = 0
         self._closing = False
@@ -94,6 +99,7 @@ class LiveSession:
                 raise RuntimeError(_failure(setup, self._key))
             self._opened = _now()
             pending = bytearray()
+            speech_input = SpeechInput(RATE) if self._enhance_audio else None
             ending = False
             while not self._closing:
                 self._drain(0)
@@ -113,7 +119,8 @@ class LiveSession:
                     size = len(pending) if ending else CHUNK
                     if self._sent + size > MAX_PCM:
                         size = MAX_PCM - self._sent
-                    self._send_audio(bytes(pending[:size]))
+                    pcm = bytes(pending[:size])
+                    self._send_audio(speech_input.process(pcm) if speech_input else pcm)
                     del pending[:size]
                 if not ending:
                     continue
@@ -126,7 +133,7 @@ class LiveSession:
                 self._send({"realtimeInput": {"audioStreamEnd": True}})
                 self._collect_final()
                 break
-            self.text = self._text()
+            self.text = self._text(final=True)
             if not self.text and not self.error and not self._closing:
                 if self.limit_hit.is_set():
                     self.error = messages.RECORDING_TOO_LONG
@@ -174,10 +181,14 @@ class LiveSession:
             blob.extend(extra)
         return bytes(blob)
 
-    def _text(self):
+    def _text(self, final=False):
         with self._lock:
             if self._language:
                 return " ".join(self._translated.split())
+            if self._mode == "SMART" and self._smart_text is not None:
+                if final:
+                    return self._smart_text
+                return " ".join(part for part in (self._smart_text, self._interim.strip()) if part)
             parts = [piece.strip() for piece in self._finals if piece and piece.strip()]
             interim = self._interim.strip()
             if interim:
@@ -266,6 +277,12 @@ class LiveSession:
         with self._lock:
             if interim.get("text"):
                 self._interim = interim["text"]
+            if self._mode == "SMART":
+                # Each Smart final replaces the entire transcript, including edits.
+                if "inputTranscription" in content:
+                    self._smart_text = (final.get("text") or "").strip()
+                    self._interim = ""
+                return
             if final.get("text"):
                 text = final["text"].strip()
                 if self._finals and text.startswith(self._finals[-1].strip()):
@@ -291,11 +308,14 @@ class LiveSession:
                     "outputAudioTranscription": {},
                 },
             }
+        transcription = {"mode": self._mode}
+        if self._dictation_language:
+            transcription["languageCodes"] = [self._dictation_language]
         return {
             "setup": {
                 "model": "models/gemini-3.5-transcribe-live",
                 "generationConfig": {"responseModalities": ["TEXT"]},
-                "inputAudioTranscription": {"mode": self._mode},
+                "inputAudioTranscription": transcription,
             },
         }
 
