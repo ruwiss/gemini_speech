@@ -2,11 +2,11 @@ import re
 
 
 def normalize(entries):
-    """Pairs of (match, replacement). A later pair replaces an earlier match that differs only by case."""
+    """Pairs of (match, replacement), with the last equivalent match taking precedence."""
     pairs = []
     for match, replacement in _pairs(entries):
         for index, (existing, _) in enumerate(pairs):
-            if re.fullmatch(re.escape(existing), match, re.IGNORECASE):
+            if same(existing, match):
                 pairs[index] = (match, replacement)
                 break
         else:
@@ -15,7 +15,7 @@ def normalize(entries):
 
 
 def same(left, right):
-    return re.fullmatch(re.escape(left), right, re.IGNORECASE) is not None
+    return re.fullmatch(_match_pattern(left), right, re.IGNORECASE) is not None
 
 
 def dump(pairs):
@@ -28,19 +28,22 @@ def apply(text, pairs):
     if not text or not pairs:
         return text
     ordered = sorted(pairs, key=lambda item: len(item[0]), reverse=True)
-    pattern = re.compile(
-        r"(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(match) for match, _ in ordered),
-        re.IGNORECASE,
-    )
+    alternatives = []
+    for match, _ in ordered:
+        # An apostrophe in the rule can mark the start of a Turkish suffix.
+        end = "" if re.search(r"\w['’]$", match) else r"(?!\w)"
+        alternatives.append(f"({_match_pattern(match)}){end}")
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(alternatives) + ")", re.IGNORECASE)
 
     def replace(found):
-        chunk = found.group()
-        for match, replacement in ordered:
-            if re.fullmatch(re.escape(match), chunk, re.IGNORECASE):
-                return replacement
-        return chunk
+        return ordered[found.lastindex - 1][1]
 
     return pattern.sub(replace, text)
+
+
+def _match_pattern(match):
+    escaped = re.escape(match.replace("’", "'"))
+    return escaped.replace(r"\ ", r"\s+").replace("'", "['’]")
 
 
 def _pairs(entries):
