@@ -22,13 +22,15 @@ class SmartTests(unittest.TestCase):
         stopped = False
 
         def send(message):
-            nonlocal stopped
+            nonlocal stopped, clock
             if message.get("realtimeInput", {}).get("audioStreamEnd"):
                 stopped = True
+                clock = 0.0
 
         def drain(timeout):
             nonlocal clock, event
             if not stopped:
+                clock += timeout
                 return
             clock += timeout
             while event and event[0] <= clock:

@@ -13,6 +13,7 @@ from . import indicator
 from . import messages
 from . import paste
 from . import paths
+from . import recovery
 from . import speech
 from .audio import Recorder, level
 from .settings import DEFAULT_LANGUAGE, TRANSCRIPTION_MODES, Settings
@@ -37,25 +38,18 @@ class _Update(QThread):
 
 
 class _Finish(QThread):
-    text_ready = pyqtSignal(str, bool)
-    interrupted = pyqtSignal(str)
-    failed = pyqtSignal(str)
-
-    def __init__(self, live):
+    def __init__(self, recording, manual):
         super().__init__()
-        self._live = live
+        self.recording = recording
+        self.manual = manual
+        self.target = paste.foreground_window()
+        self.result = None
 
     def run(self):
-        live = self._live
-        self._live = None
         try:
-            text = live.finish()
-            if live.error:
-                self.interrupted.emit(text)
-            else:
-                self.text_ready.emit(text, live.used_preview)
+            self.result = self.recording.finish()
         except Exception as exc:
-            self.failed.emit(str(exc)[:80])
+            self.result = recovery.Result(error=str(exc)[:80] or messages.REQUEST_FAILED)
 
 
 def _qt_log(mode, _context, message):
@@ -158,6 +152,7 @@ class GeminiSpeech(QObject):
         self._quitting = False
         self.busy = False
         self._job = None
+        self._saved_audio = None
         self._live = None
         self._warm = None
         self._rewarm_at = 0.0
@@ -179,6 +174,10 @@ class GeminiSpeech(QObject):
         quit_ = QAction("Quit", self.menu)
         quit_.triggered.connect(self.quit)
         self.menu.addAction(self._copy_action)
+        self._retry_action = self.menu.addAction("Retry last recording", self._retry_recording)
+        self._forget_action = self.menu.addAction("Forget recording", self._forget_recording)
+        self._forget_recording()
+        self.menu.aboutToShow.connect(self._sync_recovery)
         self.menu.addAction(settings)
         transcript_menu = self.menu.addMenu("Transcript")
         transcript_group = QActionGroup(transcript_menu)
@@ -243,7 +242,7 @@ class GeminiSpeech(QObject):
         pending = self._pending_update
         if not pending or self._quitting:
             return
-        if self.recorder.active or self.busy or self._stopping or self.settings.isVisible():
+        if self.recorder.active or self.busy or self._stopping or self.settings.isVisible() or self._saved_audio:
             QTimer.singleShot(5000, self._install_update)
             return
         path, version = pending
@@ -260,6 +259,9 @@ class GeminiSpeech(QObject):
     def _run_installer(self, path):
         from . import update
         if self._quitting:
+            return
+        if self.recorder.active or self.busy or self._saved_audio:
+            self._install_update()
             return
         if update.launch(path):
             self.quit()
@@ -394,10 +396,11 @@ class GeminiSpeech(QObject):
             desktop.remember_focus()
             note("opening live session")
             if mode == "translate":
-                self._live = speech.LiveSession(self.api_key, self.language, enhance_audio=self.enhance_audio)
-                self._live.open()
+                live = speech.LiveSession(self.api_key, self.language, enhance_audio=self.enhance_audio)
+                live.open()
             else:
-                self._live = self._take_live()
+                live = self._take_live()
+            self._live = recovery.Recording(live)
             self.recorder.on_chunk = self._live.push
             note("opening microphone")
             self.recorder.start(self.microphone)
@@ -500,13 +503,61 @@ class GeminiSpeech(QObject):
         if live is None:
             self.busy = False
             return
-        job = _Finish(live)
-        job.text_ready.connect(self._pasted, Qt.ConnectionType.QueuedConnection)
-        job.interrupted.connect(self._interrupted, Qt.ConnectionType.QueuedConnection)
-        job.failed.connect(self._transcribe_failed, Qt.ConnectionType.QueuedConnection)
+        self._start_job(live)
+
+    def _start_job(self, recording, manual=False):
+        job = _Finish(recording, manual)
+        job.finished.connect(self._finish_ready, Qt.ConnectionType.QueuedConnection)
         job.finished.connect(job.deleteLater)
         self._job = job
         job.start()
+
+    def _sync_recovery(self):
+        for action in (self._retry_action, self._forget_action):
+            action.setVisible(self._saved_audio is not None)
+            action.setEnabled(not self.busy and not self.recorder.active)
+
+    def _forget_recording(self):
+        self._saved_audio = None
+        self._sync_recovery()
+
+    def _retry_recording(self):
+        if self._saved_audio is None or self.busy or self.recorder.active:
+            return
+        if not self.api_key:
+            self.show_settings()
+            return
+        self.busy = True
+        self._overlay("busy")
+        recording = self._saved_audio.retry(self.api_key, self.dictation_model)
+        self._start_job(recording, manual=True)
+
+    def _finish_ready(self):
+        job = self._job
+        self._job = None
+        self.busy = False
+        self._ensure_warm()
+        if job.recording.cancelled:
+            self._overlay("hide")
+            return
+        result = job.result
+        text = dictionary.apply(result.text, self.dictionary)
+        if result.error or result.used_preview:
+            if not job.manual:
+                self._saved_audio = job.recording.save()
+        elif job.manual:
+            self._forget_recording()
+        self._sync_recovery()
+        if not text.strip():
+            self._overlay("error", result.error or messages.NO_SPEECH)
+            if self._saved_audio:
+                self.tray.showMessage("GeminiSpeechAPI", messages.RETRY_AVAILABLE)
+        elif result.error:
+            self._keep_unpasted(text, messages.INTERRUPTED)
+        elif job.manual or (job.recording.switched and job.target != paste.foreground_window()):
+            self._keep_unpasted(text, messages.RETRY_PREVIEW if result.used_preview else messages.RECOVERED)
+        else:
+            self._pasted(text, result.used_preview)
 
     def _drop_recording(self):
         self._finish_token += 1
@@ -520,17 +571,8 @@ class GeminiSpeech(QObject):
         if live is not None:
             live.cancel()
 
-    def _interrupted(self, text):
-        self.busy = False
-        self._ensure_warm()
-        self._keep_unpasted(dictionary.apply(text, self.dictionary), messages.INTERRUPTED)
-
     def _pasted(self, text, used_preview):
-        self._ensure_warm()
-        text = dictionary.apply(text, self.dictionary)
-        if not (text or "").strip():
-            self._overlay("error", messages.NO_SPEECH)
-        elif paste.paste_text(text):
+        if paste.paste_text(text):
             self._unpasted = ""
             self._copy_action.setVisible(False)
             if used_preview:
@@ -539,7 +581,6 @@ class GeminiSpeech(QObject):
                 self._overlay("done")
         else:
             self._keep_unpasted(text)
-        self.busy = False
 
     def _keep_unpasted(self, text, warning=""):
         self._unpasted = text
@@ -548,7 +589,11 @@ class GeminiSpeech(QObject):
             self._overlay("error", messages.COPY_FAILED)
             return
         if warning:
-            self._overlay("error", warning)
+            if warning == messages.RECOVERED:
+                self._overlay("done")
+                self.tray.showMessage("GeminiSpeechAPI", warning)
+            else:
+                self._overlay("error", warning)
             return
         snippet = " ".join(text.split())
         if len(snippet) > 90:
@@ -565,11 +610,6 @@ class GeminiSpeech(QObject):
         else:
             self._overlay("error", messages.COPY_FAILED)
 
-    def _transcribe_failed(self, message):
-        self.busy = False
-        self._ensure_warm()
-        self._overlay("error", message)
-
     def _watch_cancel(self):
         if _show_requested() and not (self.recorder.active or self.busy):
             self.show_settings()
@@ -581,6 +621,13 @@ class GeminiSpeech(QObject):
             self.toggle(action, hold=self.style == "hold")
         self._watch_hold()
         self._refresh_preview()
+        if self._job is not None:
+            recording = self._job.recording
+            if not recording.cancelled and hotkey.held(self.cancel, exact=False):
+                recording.cancel()
+            elif self._job.manual or recording.switched:
+                self.indicator.show_busy(recording.progress())
+            return
         if (self.recorder.active or self._stopping) and hotkey.held(self.cancel, exact=False):
             self._drop_recording()
             self.busy = False
@@ -595,13 +642,8 @@ class GeminiSpeech(QObject):
                 self._rewarm_at = time.monotonic()
                 self._ensure_warm()
         live = self._live
-        if self.recorder.active and live is not None and not self.busy and live.done.is_set():
-            if live.text.strip() or live.limit_hit.is_set():
-                self._finish()
-            else:
-                message = live.error or messages.REQUEST_FAILED
-                self._drop_recording()
-                self._overlay("error", message)
+        if self.recorder.active and live is not None and not self.busy and live.full:
+            self._finish()
 
     def _sync_tip(self):
         if self.api_key:
@@ -625,6 +667,9 @@ class GeminiSpeech(QObject):
         self.settings.hide()
         self.tray.hide()
         self.keys.stop()
+        if self._job is not None:
+            self._job.recording.cancel()
+        self._forget_recording()
         self._drop_recording()
         warm = self._warm
         self._warm = None

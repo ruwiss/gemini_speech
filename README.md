@@ -8,7 +8,15 @@ Under **Settings → Dictation model**, choose Gemini 3.5 Transcribe Live (defau
 
 Smart transcription is the default. It removes filler words and can revise earlier sentences when you dictate edits. Doğal keeps every word, including fillers. Switch modes under **Transcript** in the tray menu or in Settings.
 
-After a long Smart recording, the app waits up to 12 seconds for Gemini to finish formatting pending speech. If the result times out, the app includes the remaining live preview and shows a warning. Check that last part for unprocessed words or editing commands. If the connection breaks during Smart dictation, available text is copied to the clipboard and kept under **Copy text** in the tray menu. It won't be pasted automatically.
+After a long Smart recording, the app waits up to 12 seconds for Gemini to finish formatting pending speech. If only the preview is available after retrying, check the last part for unprocessed words or editing commands.
+
+### Connection failures and recovery
+
+If the selected dictation model disconnects, is overloaded, or times out, keep speaking. The microphone keeps recording. The app retries once with the other dictation model, replaying the audio from the beginning at normal speed. This can take as long as the recording and uses additional API quota. The indicator shows progress after you stop. Your preferred model stays selected for the next recording. Translation uses its own model and supports manual retry only.
+
+If transcription fails, the latest failed recording stays in memory. Any partial text is copied to the clipboard. Right-click the tray icon and choose **Retry last recording** to try again with the current key and selected model. The original mode, language and audio processing settings are preserved. Manual retries copy the result to the clipboard. On Windows, automatic retries also copy instead of pasting if the active window changed during processing.
+
+**Forget recording** clears the saved audio. A successful manual retry, a newer failed recording, or quitting the app also clears it. Audio is never saved to disk by the app. Automatic installation of updates waits while a recording is available for recovery. **Esc** cancels an active recording or transcription. Cancelling a manual retry keeps the saved audio.
 
 If you would rather use a signed-in Google session and no API key, the older build is in [`cookie-fallback`](cookie-fallback).
 

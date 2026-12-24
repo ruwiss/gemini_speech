@@ -144,8 +144,11 @@ class Indicator(QWidget):
         font.setWeight(QFont.Weight.Medium)
         return font
 
-    def show_busy(self):
-        self._show("busy", "", ICON, ICON)
+    def show_busy(self, message=""):
+        if self._state == "busy" and self._message == message:
+            return
+        width = 34 + QFontMetrics(self.font()).horizontalAdvance(message) if message else ICON
+        self._show("busy", message, width, ICON)
 
     def show_done(self):
         self._show("done", "", ICON, ICON, 700)
@@ -646,14 +649,14 @@ class Indicator(QWidget):
             path = QPainterPath()
             path.addRoundedRect(rect, 9, 9)
             painter.fillPath(path, BG)
-            border = QColor(60, 66, 80) if self._state == "recording" else ERR
+            border = ERR if self._state == "error" else QColor(60, 66, 80)
             painter.setPen(QPen(border, 1))
             painter.drawPath(path)
         self._draw(painter)
         if caption:
             self._paint_line(painter)
         elif self._message:
-            painter.setPen(ERR)
+            painter.setPen(BUSY if self._state == "busy" else ERR)
             painter.setFont(QFont(self.font()))
             painter.drawText(
                 QRectF(22, 0, self.width() - 26, self.height()),

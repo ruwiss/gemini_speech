@@ -22,8 +22,7 @@ class _Engine(QObject):
         self._source = None
         self._io = None
         self._pump = None
-        self._chunks = []
-        self._mark = 0
+        self._tail = None
         self._lock = threading.Lock()
         self._running = False
         self._error = ""
@@ -67,29 +66,24 @@ class _Engine(QObject):
                 io.readyRead.disconnect(self._read)
             except Exception:
                 pass
-        if source is not None:
-            source.stop()
         if io is not None:
             data = bytes(io.readAll())
             if data:
                 self._keep(data, gap=False)
+        if source is not None:
+            source.stop()
         with self._lock:
             self._running = False
-            self._chunks = []
-            self._mark = 0
+            self._tail = None
         self._heard_at = 0.0
 
     def mark(self):
         with self._lock:
-            self._mark = sum(len(chunk) for chunk in self._chunks)
+            self._tail = bytearray()
 
     def since_mark(self):
         with self._lock:
-            data = b"".join(self._chunks)
-            mark = self._mark
-        if mark >= len(data):
-            return b""
-        return data[mark:]
+            return bytes(self._tail or b"")
 
     def _open(self, device_id):
         self._join_com()
@@ -115,8 +109,7 @@ class _Engine(QObject):
         self._io = io
         self._heard_at = 0.0
         with self._lock:
-            self._chunks = []
-            self._mark = 0
+            self._tail = None
             self._running = True
         io.readyRead.connect(self._read)
         pump = QTimer(self)
@@ -165,7 +158,8 @@ class _Engine(QObject):
         if not data:
             return
         with self._lock:
-            self._chunks.append(data)
+            if self._tail is not None:
+                self._tail.extend(data)
         callback = self.on_chunk
         if callback is not None:
             callback(data)

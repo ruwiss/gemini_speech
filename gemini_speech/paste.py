@@ -5,6 +5,13 @@ from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtCore import QTimer
 
 
+def foreground_window():
+    if sys.platform == "win32":
+        import ctypes
+        return ctypes.windll.user32.GetForegroundWindow()
+    return None
+
+
 def paste_text(text):
     text = (text or "").strip()
     if not text:

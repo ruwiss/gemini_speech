@@ -49,6 +49,7 @@ class LiveSession:
         self._smart_final_at = None
         self._interim = ""
         self._sent = 0
+        self._queued_bytes = 0
         self._closing = False
         self.text = ""
         self.used_preview = False
@@ -77,12 +78,18 @@ class LiveSession:
 
     def push(self, pcm):
         if pcm and not self.done.is_set():
+            self._queued_bytes += len(pcm)
             self._queue.put(pcm)
 
     def finish(self):
         self._queue.put(None)
         if self._thread is not None:
-            self._thread.join(timeout=25)
+            remaining = max(0, self._queued_bytes - self._sent) / (RATE * WIDTH)
+            self._thread.join(timeout=25 + remaining)
+            if self._thread.is_alive():
+                self.cancel()
+                self.error = messages.REQUEST_FAILED
+                self.text = self.preview()
         if self.text.strip():
             return self.text.strip()
         if self.error:
@@ -92,16 +99,18 @@ class LiveSession:
     def preview(self):
         return self._text()
 
-    def cancel(self):
+    def cancel(self, *, wait=True):
         self._closing = True
         self._queue.put(None)
         self._close()
-        if self._thread is not None:
+        if wait and self._thread is not None:
             self._thread.join(timeout=2)
 
     def _run(self):
         try:
             self._sock = _connect(self._key)
+            if self._closing:
+                return
             self._send(self._setup_message())
             setup = self._next_message(15)
             if setup is None or "setupComplete" not in setup:
@@ -109,6 +118,7 @@ class LiveSession:
             self._opened = _now()
             pending = bytearray()
             speech_input = SpeechInput(RATE) if self._enhance_audio else None
+            next_send = 0.0
             ending = False
             while not self._closing:
                 self._drain(0)
@@ -120,6 +130,12 @@ class LiveSession:
                 if item is None or self._end_seen:
                     ending = True
                 while pending and (ending or len(pending) >= CHUNK):
+                    # The Live API rejects a buffered recording sent in a burst.
+                    # Read server events while pacing both replay and live audio.
+                    while not self._closing and not self.error and (delay := next_send - _now()) > 0:
+                        self._drain(min(0.05, delay))
+                    if self.error or self._closing:
+                        break
                     if self._sent >= MAX_PCM:
                         self.limit_hit.set()
                         pending.clear()
@@ -129,8 +145,11 @@ class LiveSession:
                     if self._sent + size > MAX_PCM:
                         size = MAX_PCM - self._sent
                     pcm = bytes(pending[:size])
+                    next_send = max(next_send, _now() - 0.1) + size / (RATE * WIDTH)
                     self._send_audio(speech_input.process(pcm) if speech_input else pcm)
                     del pending[:size]
+                if self.error or self._closing:
+                    break
                 if not ending:
                     continue
                 if self._sent < MIN_PCM:
@@ -158,7 +177,7 @@ class LiveSession:
                 else:
                     self.error = detail[:80] or messages.REQUEST_FAILED
         finally:
-            if self.error and not self._closing and not self._language and self._mode == "SMART":
+            if self.error and not self._closing:
                 # Keep the available text even when the WebSocket closes mid-turn.
                 self.text = self._text()
             self._close()
@@ -184,7 +203,7 @@ class LiveSession:
             self._end_seen = True
             return None
         blob = bytearray(item)
-        while True:
+        while len(blob) < CHUNK:
             try:
                 extra = self._queue.get_nowait()
             except queue.Empty:
