@@ -37,7 +37,8 @@ class _Update(QThread):
 
 
 class _Finish(QThread):
-    text_ready = pyqtSignal(str)
+    text_ready = pyqtSignal(str, bool)
+    interrupted = pyqtSignal(str)
     failed = pyqtSignal(str)
 
     def __init__(self, live):
@@ -48,7 +49,11 @@ class _Finish(QThread):
         live = self._live
         self._live = None
         try:
-            self.text_ready.emit(live.finish())
+            text = live.finish()
+            if live.error:
+                self.interrupted.emit(text)
+            else:
+                self.text_ready.emit(text, live.used_preview)
         except Exception as exc:
             self.failed.emit(str(exc)[:80])
 
@@ -138,6 +143,7 @@ class GeminiSpeech(QObject):
         self.transcription = "smart"
         self.microphone = ""
         self.dictation_language = ""
+        self.dictation_model = speech.DEFAULT_DICTATION_MODEL
         self.enhance_audio = True
         self._hold_shortcut = ""
         self._hold_seen = False
@@ -267,6 +273,7 @@ class GeminiSpeech(QObject):
         self.settings.set_values(
             self.api_key, self.shortcut, self.translate, self.language, self.cancel, self.dictionary,
             self.style, self.transcription, self.microphone, self.dictation_language, self.enhance_audio,
+            self.dictation_model,
         )
         self.settings.show()
         self.settings.raise_()
@@ -288,7 +295,8 @@ class GeminiSpeech(QObject):
             self.keys.stop()
 
     def save_settings(self, api_key, record, translate, language, cancel, dictionary_words,
-                      style, transcription, microphone, dictation_language="", enhance_audio=True):
+                      style, transcription, microphone, dictation_language="", enhance_audio=True,
+                      dictation_model=speech.DEFAULT_DICTATION_MODEL):
         self.api_key = api_key.strip()
         self.shortcut = record
         self.translate = translate
@@ -300,6 +308,7 @@ class GeminiSpeech(QObject):
         self._transcript_actions[self.transcription].setChecked(True)
         self.microphone = microphone or ""
         self.dictation_language = dictation_language
+        self.dictation_model = dictation_model
         self.enhance_audio = enhance_audio
         self._store()
         self.settings.shortcut.owned = record
@@ -335,6 +344,7 @@ class GeminiSpeech(QObject):
             and not warm._language
             and warm._mode == self._transcription_mode()
             and warm._dictation_language == self.dictation_language
+            and warm._dictation_model == self.dictation_model
             and warm._enhance_audio == self.enhance_audio
         )
 
@@ -342,6 +352,7 @@ class GeminiSpeech(QObject):
         live = speech.LiveSession(
             self.api_key, mode=self._transcription_mode(),
             dictation_language=self.dictation_language, enhance_audio=self.enhance_audio,
+            dictation_model=self.dictation_model,
         )
         live.open()
         return live
@@ -491,6 +502,7 @@ class GeminiSpeech(QObject):
             return
         job = _Finish(live)
         job.text_ready.connect(self._pasted, Qt.ConnectionType.QueuedConnection)
+        job.interrupted.connect(self._interrupted, Qt.ConnectionType.QueuedConnection)
         job.failed.connect(self._transcribe_failed, Qt.ConnectionType.QueuedConnection)
         job.finished.connect(job.deleteLater)
         self._job = job
@@ -508,7 +520,12 @@ class GeminiSpeech(QObject):
         if live is not None:
             live.cancel()
 
-    def _pasted(self, text):
+    def _interrupted(self, text):
+        self.busy = False
+        self._ensure_warm()
+        self._keep_unpasted(dictionary.apply(text, self.dictionary), messages.INTERRUPTED)
+
+    def _pasted(self, text, used_preview):
         self._ensure_warm()
         text = dictionary.apply(text, self.dictionary)
         if not (text or "").strip():
@@ -516,16 +533,22 @@ class GeminiSpeech(QObject):
         elif paste.paste_text(text):
             self._unpasted = ""
             self._copy_action.setVisible(False)
-            self._overlay("done")
+            if used_preview:
+                self._overlay("error", messages.SMART_UNFINISHED)
+            else:
+                self._overlay("done")
         else:
             self._keep_unpasted(text)
         self.busy = False
 
-    def _keep_unpasted(self, text):
+    def _keep_unpasted(self, text, warning=""):
         self._unpasted = text
         self._copy_action.setVisible(True)
         if not paste.copy_text(text):
             self._overlay("error", messages.COPY_FAILED)
+            return
+        if warning:
+            self._overlay("error", warning)
             return
         snippet = " ".join(text.split())
         if len(snippet) > 90:
@@ -651,6 +674,8 @@ class GeminiSpeech(QObject):
             self.microphone = data["microphone"]
         if data.get("dictation_language") == "tr-TR":
             self.dictation_language = "tr-TR"
+        if data.get("dictation_model") in speech.DICTATION_MODELS:
+            self.dictation_model = data["dictation_model"]
         if isinstance(data.get("enhance_audio"), bool):
             self.enhance_audio = data["enhance_audio"]
 
@@ -668,6 +693,7 @@ class GeminiSpeech(QObject):
                 "transcription": self.transcription,
                 "microphone": self.microphone,
                 "dictation_language": self.dictation_language,
+                "dictation_model": self.dictation_model,
                 "enhance_audio": self.enhance_audio,
             }, ensure_ascii=False)
         )

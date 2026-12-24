@@ -1,7 +1,7 @@
 [project]
 name = "gemini-speech-api"
-version = "1.3.5"
-description = "Tray dictation using Gemini 3.5 Transcribe Live."
+version = "1.3.6"
+description = "Tray dictation using Gemini live transcription."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

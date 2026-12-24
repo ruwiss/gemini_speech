@@ -7,6 +7,8 @@ RECORDING_TOO_LONG = "Live transcription stops at 10 minutes"
 NO_MICROPHONE = "No microphone"
 MICROPHONE_NOT_OPEN = "Microphone did not open"
 REQUEST_FAILED = "Transcription failed"
+INTERRUPTED = "Connection interrupted. Partial text copied"
+SMART_UNFINISHED = "Smart timed out. Last part uses the live preview"
 SSL_FAILED = "SSL certificate failed — reinstall the Linux build"
 
 SHORTCUT_TITLE = "Shortcut"

@@ -4,7 +4,11 @@ Tray dictation for Windows, macOS, and Linux. Press a shortcut, speak, press it 
 
 The app calls the Gemini Developer API. Press `Alt+Z` to start and press it again to stop. The app writes what you said with `gemini-3.5-transcribe-live`. Settings can switch that to hold-to-talk. Press `Alt+X` to translate with `gemini-3.5-live-translate-preview` into English or the language you pick in Settings. `Esc` cancels the recording. On Windows the words sit next to the pointer. On macOS and Linux they sit in a bar at the bottom center of the screen, above the Dock or panel. The tray icon records in the spoken language. Right-click it for Settings, Transcript, and Quit.
 
-Smart transcription is the default. It removes filler words. Doğal keeps every word, including fillers. Switch modes under **Transcript** in the tray menu or in Settings. Pick the microphone in Settings. A live session lasts up to 10 minutes. There is no browser cookie, extension, or ffmpeg in this path.
+Under **Settings → Dictation model**, choose Gemini 3.5 Transcribe Live (default) or Gemini Transcribe Live 1. Both support Turkish and sessions up to 10 minutes. The choice applies to dictation only. Pick the microphone in Settings. There is no browser cookie, extension, or ffmpeg in this path.
+
+Smart transcription is the default. It removes filler words and can revise earlier sentences when you dictate edits. Doğal keeps every word, including fillers. Switch modes under **Transcript** in the tray menu or in Settings.
+
+After a long Smart recording, the app waits up to 12 seconds for Gemini to finish formatting pending speech. If the result times out, the app includes the remaining live preview and shows a warning. Check that last part for unprocessed words or editing commands. If the connection breaks during Smart dictation, available text is copied to the clipboard and kept under **Copy text** in the tray menu. It won't be pasted automatically.
 
 If you would rather use a signed-in Google session and no API key, the older build is in [`cookie-fallback`](cookie-fallback).
 

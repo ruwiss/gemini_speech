@@ -10,6 +10,7 @@ from . import dictionary
 from . import hotkey
 from . import messages
 from . import paths
+from .speech import DEFAULT_DICTATION_MODEL, DICTATION_MODELS
 
 _STYLE = (
     "QDialog { background: #17191e; }"
@@ -288,6 +289,9 @@ class Settings(QDialog):
         self.transcription = QComboBox()
         for label, mode in TRANSCRIPTION_MODES:
             self.transcription.addItem(label, mode)
+        self.dictation_model = QComboBox()
+        for model, label in DICTATION_MODELS.items():
+            self.dictation_model.addItem(label, model)
         self.dictation_language = QComboBox()
         for label, code in DICTATION_LANGUAGES:
             self.dictation_language.addItem(label, code)
@@ -307,6 +311,7 @@ class Settings(QDialog):
         form.addRow("Translate", self.translate)
         form.addRow("Keys", self.style)
         form.addRow("Translation language", self.language)
+        form.addRow("Dictation model", self.dictation_model)
         form.addRow("Dictation language", self.dictation_language)
         form.addRow("Transcript", self.transcription)
         form.addRow("Microphone", self.microphone)
@@ -329,7 +334,8 @@ class Settings(QDialog):
         layout.addWidget(VersionLink())
 
     def set_values(self, api_key, shortcut, translate, language, cancel, dictionary_words,
-                   style, transcription, microphone, dictation_language="", enhance_audio=True):
+                   style, transcription, microphone, dictation_language="", enhance_audio=True,
+                   dictation_model=DEFAULT_DICTATION_MODEL):
         self.api_key.setText(api_key)
         self.shortcut.owned = shortcut
         self.translate.owned = translate
@@ -342,6 +348,7 @@ class Settings(QDialog):
         style_index = self.style.findData(style if style in ("hold", "toggle") else "toggle")
         self.style.setCurrentIndex(style_index if style_index >= 0 else 0)
         self.set_transcription(transcription)
+        self.dictation_model.setCurrentIndex(max(0, self.dictation_model.findData(dictation_model)))
         dictation_index = self.dictation_language.findData(dictation_language)
         self.dictation_language.setCurrentIndex(max(0, dictation_index))
         self.enhance_audio.setChecked(enhance_audio)
@@ -420,6 +427,7 @@ class Settings(QDialog):
         self._on_save(
             key, record, translate, language, cancel, self._pairs, style, transcription, microphone,
             self.dictation_language.currentData() or "", self.enhance_audio.isChecked(),
+            self.dictation_model.currentData(),
         )
         self._save_button.setText("Saved")
         QTimer.singleShot(1500, lambda: self._save_button.setText("Save"))

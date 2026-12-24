@@ -22,15 +22,22 @@ CHUNK = 3200  # 100 ms, 1600 frames
 MAX_PCM = 10 * 60 * RATE * WIDTH
 MIN_PCM = RATE * WIDTH // 5
 MIME = "audio/pcm;rate=16000"
+SMART_FINAL_TIMEOUT = 12.0
+DEFAULT_DICTATION_MODEL = "gemini-3.5-transcribe-live"
+DICTATION_MODELS = {
+    DEFAULT_DICTATION_MODEL: "Gemini 3.5 Transcribe Live",
+    "gemini-transcribe-live-1": "Gemini Transcribe Live 1",
+}
 
 
 class LiveSession:
     def __init__(self, api_key, language="", mode="SMART", *, dictation_language="",
-                 enhance_audio=True):
+                 enhance_audio=True, dictation_model=DEFAULT_DICTATION_MODEL):
         self._key = (api_key or "").strip()
         self._language = (language or "").strip()
         self._mode = "VERBATIM" if str(mode).strip().upper() == "VERBATIM" else "SMART"
         self._dictation_language = dictation_language
+        self._dictation_model = dictation_model
         self._enhance_audio = enhance_audio
         self._lock = threading.Lock()
         self._queue = queue.Queue()
@@ -39,10 +46,12 @@ class LiveSession:
         self._buf = bytearray()
         self._finals = []
         self._smart_text = None
+        self._smart_final_at = None
         self._interim = ""
         self._sent = 0
         self._closing = False
         self.text = ""
+        self.used_preview = False
         self.error = ""
         self._opened = 0.0
         self._end_seen = False
@@ -105,7 +114,7 @@ class LiveSession:
                 self._drain(0)
                 if self.error:
                     break
-                item = self._take(0 if pending else 0.02)
+                item = self._take(0.02)
                 if item:
                     pending.extend(item)
                 if item is None or self._end_seen:
@@ -116,7 +125,7 @@ class LiveSession:
                         pending.clear()
                         ending = True
                         break
-                    size = len(pending) if ending else CHUNK
+                    size = min(len(pending), CHUNK)
                     if self._sent + size > MAX_PCM:
                         size = MAX_PCM - self._sent
                     pcm = bytes(pending[:size])
@@ -133,7 +142,9 @@ class LiveSession:
                 self._send({"realtimeInput": {"audioStreamEnd": True}})
                 self._collect_final()
                 break
-            self.text = self._text(final=True)
+            if not self._language and self._mode == "SMART":
+                self.used_preview = bool(self._interim.strip())
+            self.text = self._text()
             if not self.text and not self.error and not self._closing:
                 if self.limit_hit.is_set():
                     self.error = messages.RECORDING_TOO_LONG
@@ -147,6 +158,9 @@ class LiveSession:
                 else:
                     self.error = detail[:80] or messages.REQUEST_FAILED
         finally:
+            if self.error and not self._closing and not self._language and self._mode == "SMART":
+                # Keep the available text even when the WebSocket closes mid-turn.
+                self.text = self._text()
             self._close()
             self.done.set()
 
@@ -181,14 +195,12 @@ class LiveSession:
             blob.extend(extra)
         return bytes(blob)
 
-    def _text(self, final=False):
+    def _text(self):
         with self._lock:
             if self._language:
                 return " ".join(self._translated.split())
             if self._mode == "SMART" and self._smart_text is not None:
-                if final:
-                    return self._smart_text
-                return " ".join(part for part in (self._smart_text, self._interim.strip()) if part)
+                return _smart_preview(self._smart_text, self._interim.strip())
             parts = [piece.strip() for piece in self._finals if piece and piece.strip()]
             interim = self._interim.strip()
             if interim:
@@ -196,6 +208,9 @@ class LiveSession:
             return " ".join(parts)
 
     def _collect_final(self):
+        if self._mode == "SMART":
+            self._collect_smart_final()
+            return
         # The server answers audioStreamEnd with generationComplete, usually
         # 0.3-0.7s later. A pause before stopping can finish the turn early,
         # so fall back to the text settling.
@@ -216,6 +231,28 @@ class LiveSession:
                 last = text
                 changed = _now()
             if _now() - started >= 0.9 and _now() - changed >= 0.3:
+                return
+
+    def _collect_smart_final(self):
+        # A Smart final rewrites the whole document. A long turn can take
+        # seconds to format even when the interim has stopped changing.
+        started = _now()
+        self._smart_final_at = None
+        self._completed = False
+        while not self._closing and not self.error:
+            self._drain(0.04)
+            now = _now()
+            if now - started >= SMART_FINAL_TIMEOUT:
+                return
+            if self._interim.strip():
+                continue
+            if self._smart_final_at is not None:
+                # Some sessions send only inputTranscription, without a
+                # completion event. Allow a short window for another turn.
+                if now - self._smart_final_at >= (0.12 if self._completed else 0.5):
+                    return
+            elif now - started >= 1.5:
+                # The speaker may already have paused and finalized before stop.
                 return
 
     def _collect_translation(self):
@@ -281,6 +318,7 @@ class LiveSession:
                 # Each Smart final replaces the entire transcript, including edits.
                 if "inputTranscription" in content:
                     self._smart_text = (final.get("text") or "").strip()
+                    self._smart_final_at = _now()
                     self._interim = ""
                 return
             if final.get("text"):
@@ -313,7 +351,7 @@ class LiveSession:
             transcription["languageCodes"] = [self._dictation_language]
         return {
             "setup": {
-                "model": "models/gemini-3.5-transcribe-live",
+                "model": "models/" + self._dictation_model,
                 "generationConfig": {"responseModalities": ["TEXT"]},
                 "inputAudioTranscription": transcription,
             },
@@ -495,6 +533,20 @@ def _failure(message, key):
     error = message.get("error") or {}
     text = error.get("message") or error.get("status") or messages.REQUEST_FAILED
     return _redact(str(text), key)[:80]
+
+
+def _smart_preview(document, pending):
+    # Live 1 can repeat the last few words of the previous turn in its
+    # preview. Only trim an exact multi-word overlap, never a Smart final.
+    if not document or not pending:
+        return document or pending
+    tail = document.rsplit(maxsplit=12)
+    head = pending.split(maxsplit=12)
+    for count in range(min(12, len(tail), len(head)), 1, -1):
+        if tail[-count:] == head[:count]:
+            pending = " ".join(head[count:])
+            break
+    return (document + " " + pending).rstrip()
 
 
 def _remainder(interim, final):
