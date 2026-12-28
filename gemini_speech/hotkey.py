@@ -6,6 +6,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 _LOCK = threading.Lock()
 _DOWN = set()
 
+from . import focus
 from . import messages
 
 WIN_KEYS = {
@@ -224,6 +225,7 @@ class Hotkey(QObject):
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == 0x0312:
+                    focus.mask_menu_key()
                     self._pending = self._actions.get(int(msg.wParam), "")
                 if msg.message == 0x0012:
                     break

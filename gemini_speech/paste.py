@@ -4,6 +4,8 @@ import sys
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtCore import QTimer
 
+from . import focus
+
 
 def foreground_window():
     if sys.platform == "win32":
@@ -12,7 +14,8 @@ def foreground_window():
     return None
 
 
-def paste_text(text):
+def paste_text(text, target=None, on_lost=None):
+    """Paste into target when given. Its window is brought back first, or on_lost is called."""
     text = (text or "").strip()
     if not text:
         return False
@@ -21,8 +24,21 @@ def paste_text(text):
         return desktop.paste(text)
     if not copy_text(text):
         return False
-    QTimer.singleShot(40, _press)
+    if target is None:
+        QTimer.singleShot(40, _press)
+    else:
+        focus.restore(target)
+        QTimer.singleShot(40, lambda: _press_in(target, on_lost, 12))
     return True
+
+
+def _press_in(target, on_lost, tries):
+    if focus.active(target):
+        _press()
+    elif tries > 0:
+        QTimer.singleShot(40, lambda: _press_in(target, on_lost, tries - 1))
+    elif on_lost is not None:
+        on_lost()
 
 
 def copy_text(text):

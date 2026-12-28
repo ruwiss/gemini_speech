@@ -22,6 +22,16 @@ def dump(pairs):
     return [{"match": match, "replace": replacement} for match, replacement in pairs]
 
 
+def vocabulary(pairs):
+    """Correct spellings to suggest to the recognizer. Long text snippets are not vocabulary."""
+    terms = {}
+    for _, replacement in pairs:
+        term = replacement.rstrip("'’")
+        if term and len(term) <= 60 and len(term.split()) <= 5:
+            terms.setdefault(term, None)
+    return tuple(terms)[-1000:]
+
+
 def apply(text, pairs):
     """Replace whole matches. The match ignores case. The replacement is written as stored."""
     pairs = normalize(pairs)

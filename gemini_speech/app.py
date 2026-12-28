@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import desktop
 from . import dictionary
+from . import focus
 from . import hotkey
 from . import indicator
 from . import messages
@@ -56,6 +57,8 @@ def _qt_log(mode, _context, message):
     from .crashlog import note
     note("qt %s: %s" % (mode, message))
 
+
+TRANSCRIPTS = {mode for _, mode in TRANSCRIPTION_MODES}
 
 _INSTANCE_NAME = "Local\\GeminiSpeechAPI.single"
 _SHOW_NAME = "Local\\GeminiSpeechAPI.show"
@@ -143,6 +146,7 @@ class GeminiSpeech(QObject):
         self._hold_seen = False
         self._hold_up = 0
         self._unpasted = ""
+        self._target = None
         self._recording_started = 0.0
         self.recorder = Recorder()
         self.indicator = indicator.Indicator()
@@ -306,7 +310,7 @@ class GeminiSpeech(QObject):
         self.cancel = cancel or "Esc"
         self.dictionary = dictionary.normalize(dictionary_words)
         self.style = style if style in ("hold", "toggle") else "toggle"
-        self.transcription = transcription if transcription in ("smart", "verbatim") else "smart"
+        self.transcription = transcription if transcription in TRANSCRIPTS else "smart"
         self._transcript_actions[self.transcription].setChecked(True)
         self.microphone = microphone or ""
         self.dictation_language = dictation_language
@@ -332,11 +336,11 @@ class GeminiSpeech(QObject):
     def save_dictionary(self, pairs):
         self.dictionary = dictionary.normalize(pairs)
         self._store()
+        self._ensure_warm()
 
     def _transcription_mode(self):
-        if self.transcription == "verbatim":
-            return "VERBATIM"
-        return "SMART"
+        # Temiz starts from the literal words and cleans them after the recording.
+        return "SMART" if self.transcription == "smart" else "VERBATIM"
 
     def _warm_matches(self, warm):
         return (
@@ -348,6 +352,7 @@ class GeminiSpeech(QObject):
             and warm._dictation_language == self.dictation_language
             and warm._dictation_model == self.dictation_model
             and warm._enhance_audio == self.enhance_audio
+            and warm._vocabulary == dictionary.vocabulary(self.dictionary)
         )
 
     def _open_dictation(self):
@@ -355,6 +360,7 @@ class GeminiSpeech(QObject):
             self.api_key, mode=self._transcription_mode(),
             dictation_language=self.dictation_language, enhance_audio=self.enhance_audio,
             dictation_model=self.dictation_model,
+            vocabulary=dictionary.vocabulary(self.dictionary),
         )
         live.open()
         return live
@@ -394,13 +400,14 @@ class GeminiSpeech(QObject):
             return
         try:
             desktop.remember_focus()
+            self._target = focus.capture()
             note("opening live session")
             if mode == "translate":
                 live = speech.LiveSession(self.api_key, self.language, enhance_audio=self.enhance_audio)
                 live.open()
             else:
                 live = self._take_live()
-            self._live = recovery.Recording(live)
+            self._live = recovery.Recording(live, clean=mode != "translate" and self.transcription == "clean")
             self.recorder.on_chunk = self._live.push
             note("opening microphone")
             self.recorder.start(self.microphone)
@@ -557,7 +564,7 @@ class GeminiSpeech(QObject):
         elif job.manual or (job.recording.switched and job.target != paste.foreground_window()):
             self._keep_unpasted(text, messages.RETRY_PREVIEW if result.used_preview else messages.RECOVERED)
         else:
-            self._pasted(text, result.used_preview)
+            self._pasted(text, result)
 
     def _drop_recording(self):
         self._finish_token += 1
@@ -571,12 +578,15 @@ class GeminiSpeech(QObject):
         if live is not None:
             live.cancel()
 
-    def _pasted(self, text, used_preview):
-        if paste.paste_text(text):
+    def _pasted(self, text, result):
+        lost = lambda: self._keep_unpasted(text, messages.FOCUS_LOST)
+        if paste.paste_text(text, self._target, lost):
             self._unpasted = ""
             self._copy_action.setVisible(False)
-            if used_preview:
+            if result.used_preview:
                 self._overlay("error", messages.SMART_UNFINISHED)
+            elif result.uncleaned:
+                self._overlay("error", messages.CLEANUP_SKIPPED)
             else:
                 self._overlay("done")
         else:
@@ -713,7 +723,7 @@ class GeminiSpeech(QObject):
         # A config from before this option has no style. Leave the press-to-toggle default.
         if data.get("style") in ("hold", "toggle"):
             self.style = data["style"]
-        if data.get("transcription") in ("smart", "verbatim"):
+        if data.get("transcription") in TRANSCRIPTS:
             self.transcription = data["transcription"]
         if data.get("microphone"):
             self.microphone = data["microphone"]

@@ -4,11 +4,15 @@ Tray dictation for Windows, macOS, and Linux. Press a shortcut, speak, press it 
 
 The app calls the Gemini Developer API. Press `Alt+Z` to start and press it again to stop. The app writes what you said with `gemini-3.5-transcribe-live`. Settings can switch that to hold-to-talk. Press `Alt+X` to translate with `gemini-3.5-live-translate-preview` into English or the language you pick in Settings. `Esc` cancels the recording. On Windows the words sit next to the pointer. On macOS and Linux they sit in a bar at the bottom center of the screen, above the Dock or panel. The tray icon records in the spoken language. Right-click it for Settings, Transcript, and Quit.
 
-Under **Settings → Dictation model**, choose Gemini 3.5 Transcribe Live (default) or Gemini Transcribe Live 1. Both support Turkish and sessions up to 10 minutes. The choice applies to dictation only. Pick the microphone in Settings. There is no browser cookie, extension, or ffmpeg in this path.
+Under **Settings → Dictation → Model**, choose Gemini 3.5 Transcribe Live (default) or Gemini Transcribe Live 1. Both support Turkish and sessions up to 10 minutes. The choice applies to dictation only. Pick the microphone in Settings. There is no browser cookie, extension, or ffmpeg in this path.
 
-Smart transcription is the default. It removes filler words and can revise earlier sentences when you dictate edits. Doğal keeps every word, including fillers. Switch modes under **Transcript** in the tray menu or in Settings.
+Smart transcription is the default. It removes filler words and can revise earlier sentences when you dictate edits. Temiz writes your words literally and then removes only hesitations, filler words and accidental repeats. It does not follow spoken edits or summarize. Doğal keeps every word, including fillers. Switch modes under **Transcript** in the tray menu or in Settings.
 
 After a long Smart recording, the app waits up to 12 seconds for Gemini to finish formatting pending speech. If only the preview is available after retrying, check the last part for unprocessed words or editing commands.
+
+Temiz sends the finished transcript to `gemini-3.5-flash-lite`, and also to `gemini-3.1-flash-lite` when the first is slow or fails. This uses extra API quota and usually adds about a second, up to 8. The app compares each part of the answer with the original. A part that fails or changes too much is pasted as spoken, and the indicator says so.
+
+The correct spellings in your dictionary are also sent to Gemini as vocabulary hints for dictation. Entries longer than five words or 60 characters are only used for replacement.
 
 ### Connection failures and recovery
 
@@ -55,7 +59,7 @@ The first window asks for the API key. Settings are stored here:
 
 Translate pastes the speech in the language selected in Settings. Upgrades keep saved languages, shortcuts, and transcript modes. Record and Translate cannot share one shortcut. The same press or hold choice applies to both. An older install with no Keys value uses press to toggle.
 
-Paste types the text into the window you were using. If that keystroke does not land, the text stays on the clipboard and **Copy text** appears in the tray menu. A successful paste leaves that item hidden.
+Paste types the text into the window you were using. On Windows, the app returns to the window and input where recording started. If it cannot, the text stays on the clipboard. Some apps, including browsers, manage their own inputs, so only the window can be restored there. If that keystroke does not land, the text stays on the clipboard and **Copy text** appears in the tray menu. A successful paste leaves that item hidden.
 
 ## Releases
 

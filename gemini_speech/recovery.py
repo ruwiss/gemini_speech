@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from . import messages, speech
+from . import cleanup, messages, speech
 
 
 @dataclass(frozen=True)
@@ -12,14 +12,17 @@ class SavedAudio:
     mode: str
     dictation_language: str
     enhance_audio: bool
+    vocabulary: tuple = ()
+    clean: bool = False
 
     def retry(self, key, model):
         live = speech.LiveSession(
             key, self.language, self.mode, dictation_language=self.dictation_language,
             enhance_audio=self.enhance_audio, dictation_model=model,
+            vocabulary=self.vocabulary,
         )
         live.open()
-        recording = Recording(live)
+        recording = Recording(live, self.clean)
         recording.push(self.pcm)
         return recording
 
@@ -29,13 +32,15 @@ class Result:
     text: str = ""
     error: str = ""
     used_preview: bool = False
+    uncleaned: bool = False
 
 
 class Recording:
     """Only the microphone writes until stop. The finish worker then takes over."""
 
-    def __init__(self, live):
+    def __init__(self, live, clean=False):
         self.live = live
+        self.clean = clean
         self._pcm = bytearray()
         self._previous = None
         self.cancelled = False
@@ -72,7 +77,8 @@ class Recording:
     def save(self):
         live = self.live
         return SavedAudio(bytes(self._pcm), live._language, live._mode,
-                          live._dictation_language, live._enhance_audio)
+                          live._dictation_language, live._enhance_audio,
+                          live._vocabulary, self.clean)
 
     def cancel(self):
         self.cancelled = True
@@ -93,6 +99,7 @@ class Recording:
         self.live = speech.LiveSession(
             old._key, mode=old._mode, dictation_language=old._dictation_language,
             enhance_audio=old._enhance_audio, dictation_model=model,
+            vocabulary=old._vocabulary,
         )
         if self.cancelled:
             return False
@@ -101,6 +108,13 @@ class Recording:
         return True
 
     def finish(self):
+        result = self._transcribe()
+        if self.clean and result.text and not result.error and not self.cancelled:
+            result.text, complete = cleanup.clean(self.live._key, result.text, lambda: self.cancelled)
+            result.uncleaned = not complete
+        return result
+
+    def _transcribe(self):
         while not self.cancelled:
             try:
                 text = self.live.finish()

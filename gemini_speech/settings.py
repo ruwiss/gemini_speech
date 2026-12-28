@@ -1,8 +1,8 @@
-from PyQt6.QtCore import Qt, QSize, QTimer, QUrl
-from PyQt6.QtGui import QDesktopServices, QIcon
+from PyQt6.QtCore import QPointF, Qt, QSize, QTimer, QUrl
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QStyle, QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -13,19 +13,36 @@ from . import paths
 from .speech import DEFAULT_DICTATION_MODEL, DICTATION_MODELS
 
 _STYLE = (
-    "QDialog { background: #17191e; }"
-    "QLabel, QCheckBox { color: #e7e9ee; font-size: 13px; }"
-    "QLineEdit, QComboBox, QListWidget { background: #242830; color: #f2f4f8;"
-    " border: 1px solid #3c4250; border-radius: 8px; padding: 8px 10px; }"
-    "QComboBox QAbstractItemView, QListWidget { background: #242830; color: #f2f4f8;"
-    " selection-background-color: #3b82f6; }"
+    "QDialog { background: #15171c; }"
+    "QLabel, QCheckBox { color: #e7e9ee; font-size: 12px; background: transparent; }"
+    "QLabel#section { color: #f2f4f8; font-size: 13px; font-weight: 600; }"
+    "QLabel#caption, QLabel#hint { color: #a3aab8; }"
+    "QFrame#card { background: #1d2027; border: 1px solid #2a2e38; border-radius: 10px; }"
+    "QLineEdit, QComboBox, QListWidget { background: #262a33; color: #f2f4f8; font-size: 12px;"
+    " border: 1px solid #363c49; border-radius: 6px; padding: 0 9px; }"
+    "QLineEdit, QComboBox { min-height: 28px; max-height: 28px; }"
+    "QLineEdit:hover, QComboBox:hover { border-color: #4c5466; }"
+    "QLineEdit:focus, QComboBox:focus { border-color: #3b82f6; }"
+    "QCheckBox { spacing: 8px; }"
+    "QCheckBox::indicator { width: 16px; height: 16px; background: #262a33;"
+    " border: 1px solid #5a6377; border-radius: 4px; }"
+    "QCheckBox::indicator:checked { background: #3b82f6; border-color: #3b82f6; }"
+    "QCheckBox:focus::indicator { border-color: #bcd4fd; }"
+    "QComboBox::drop-down { border: none; width: 22px; }"
+    "QComboBox::down-arrow { image: none; }"
+    "QComboBox QAbstractItemView { background: #262a33; color: #f2f4f8; border: 1px solid #363c49;"
+    " selection-background-color: #3b82f6; outline: none; }"
     "QListWidget { padding: 4px; }"
     "QListWidget::item { border: none; }"
-    "QPushButton { background: #3b82f6; color: white; border: none;"
-    " border-radius: 8px; padding: 8px 14px; }"
+    "QPushButton { background: #3b82f6; color: white; border: 1px solid #3b82f6; font-size: 12px;"
+    " border-radius: 6px; padding: 0 16px; min-height: 28px; max-height: 28px; }"
     "QPushButton:hover { background: #5b97f7; }"
-    "QPushButton#secondary { background: #242830; color: #f2f4f8; border: 1px solid #3c4250; }"
+    "QPushButton:focus { border-color: #bcd4fd; }"
+    "QPushButton#secondary { background: #262a33; color: #f2f4f8; border: 1px solid #363c49; }"
     "QPushButton#secondary:hover { background: #2e3440; }"
+    "QPushButton#secondary:focus { border-color: #3b82f6; }"
+    "QPushButton#remove { background: transparent; color: #a3aab8; border: none; padding: 0; font-size: 16px; }"
+    "QPushButton#remove:hover { color: #ffffff; background: #363c49; }"
 )
 
 
@@ -51,18 +68,84 @@ LANGUAGES = (
 
 TRANSCRIPTION_MODES = (
     ("Smart", "smart"),
+    ("Temiz", "clean"),
     ("Doğal", "verbatim"),
 )
+TRANSCRIPTION_HINTS = {
+    "smart": "Formats the text and follows spoken edits. May rewrite long speech.",
+    "clean": "Removes only filler words and accidental repeats. Usually adds about a second.",
+    "verbatim": "Writes every word as spoken, including filler words.",
+}
 DICTATION_LANGUAGES = (("Automatic", ""), ("Türkçe", "tr-TR"))
+
+
+class _Combo(QComboBox):
+    """A list with a drawn arrow, because the stylesheet replaces the native one."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#a3aab8"), 1.5))
+        x, y = self.width() - 15, self.height() / 2
+        painter.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+        painter.end()
+
+
+class _Check(QCheckBox):
+    """A checkbox with a drawn tick, for the same reason."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        box = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        center = QPointF(box.center()) + QPointF(0.5, 0.5)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 1.8))
+        painter.drawPolyline([center + QPointF(-4, 0), center + QPointF(-1, 3), center + QPointF(4, -3)])
+        painter.end()
+
+
+def _card(title):
+    """A titled group. Returns the frame and a grid of six equal columns."""
+    frame = QFrame()
+    frame.setObjectName("card")
+    grid = QGridLayout(frame)
+    grid.setContentsMargins(14, 10, 14, 12)
+    grid.setHorizontalSpacing(12)
+    grid.setVerticalSpacing(8)
+    for column in range(6):
+        grid.setColumnStretch(column, 1)
+        grid.setColumnMinimumWidth(column, 66)
+    heading = QLabel(title)
+    heading.setObjectName("section")
+    grid.addWidget(heading, 0, 0, 1, 6)
+    return frame, grid
+
+
+def _field(caption, widget):
+    """A control with its name above it."""
+    box = QVBoxLayout()
+    box.setSpacing(4)
+    label = QLabel(caption)
+    label.setObjectName("caption")
+    label.setBuddy(widget)
+    widget.setAccessibleName(caption)
+    box.addWidget(label)
+    box.addWidget(widget)
+    return box
 
 
 class VersionLink(QLabel):
     def __init__(self):
-        super().__init__(__version__)
-        self.setAlignment(Qt.AlignmentFlag.AlignRight)
+        super().__init__("v" + __version__)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("github.com/ruwiss/gemini_speech")
-        self.setStyleSheet("color: #7d8490; font-size: 11px;")
+        self.setStyleSheet("color: #8d95a5; font-size: 11px;")
 
     def mousePressEvent(self, event):
         QDesktopServices.openUrl(QUrl("https://github.com/ruwiss/gemini_speech"))
@@ -163,7 +246,8 @@ class _PairRow(QWidget):
         arrow.setStyleSheet("color: #7d8490;")
         written = QLabel(replacement)
         remove = QPushButton("×")
-        remove.setObjectName("secondary")
+        remove.setObjectName("remove")
+        remove.setAccessibleName("Remove " + match)
         remove.setFixedSize(28, 28)
         remove.setAutoDefault(False)
         remove.clicked.connect(lambda _checked=False: on_remove())
@@ -184,7 +268,7 @@ class DictionaryWindow(QDialog):
         self.resize(460, 390)
         self.setStyleSheet(_STYLE)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
         fields = QHBoxLayout()
         fields.setSpacing(10)
@@ -268,70 +352,86 @@ class Settings(QDialog):
         self._dictionary_window = None
         self.setWindowTitle("GeminiSpeechAPI")
         self.setWindowIcon(QIcon(paths.ICON))
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(500)
         self.setStyleSheet(_STYLE)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
-        layout.setSpacing(14)
-        form = QFormLayout()
-        form.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.setSpacing(10)
         self.api_key = QLineEdit()
         self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.api_key.setPlaceholderText("AI Studio API key")
         self.shortcut = ShortcutField()
         self.translate = ShortcutField()
-        self.style = QComboBox()
+        self.style = _Combo()
         self.style.addItem("Press to toggle", "toggle")
         self.style.addItem("Hold to talk", "hold")
-        self.language = QComboBox()
+        self.language = _Combo()
         for label, code in LANGUAGES:
             self.language.addItem(label, code)
-        self.transcription = QComboBox()
+        self.transcription = _Combo()
         for label, mode in TRANSCRIPTION_MODES:
             self.transcription.addItem(label, mode)
-        self.dictation_model = QComboBox()
+        self.dictation_model = _Combo()
         for model, label in DICTATION_MODELS.items():
             self.dictation_model.addItem(label, model)
-        self.dictation_language = QComboBox()
+        self.dictation_language = _Combo()
         for label, code in DICTATION_LANGUAGES:
             self.dictation_language.addItem(label, code)
-        self.microphone = QComboBox()
+        self.microphone = _Combo()
         self.microphone.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.microphone.setMinimumContentsLength(18)
+        self.microphone.setMinimumContentsLength(12)
         self._microphone_id = ""
-        self.enhance_audio = QCheckBox("Improve quiet speech")
+        self.enhance_audio = _Check("Improve quiet speech")
         self.enhance_audio.setChecked(True)
         self.cancel = ShortcutField(allow_bare=True)
         self._dictionary_button = QPushButton("Open")
         self._dictionary_button.setObjectName("secondary")
         self._dictionary_button.setAutoDefault(False)
         self._dictionary_button.clicked.connect(self._open_dictionary)
-        form.addRow("API key", self.api_key)
-        form.addRow("Record", self.shortcut)
-        form.addRow("Translate", self.translate)
-        form.addRow("Keys", self.style)
-        form.addRow("Translation language", self.language)
-        form.addRow("Dictation model", self.dictation_model)
-        form.addRow("Dictation language", self.dictation_language)
-        form.addRow("Transcript", self.transcription)
-        form.addRow("Microphone", self.microphone)
-        form.addRow("Audio", self.enhance_audio)
-        form.addRow("Cancel", self.cancel)
-        form.addRow("Dictionary", self._dictionary_button)
+        self._mode_hint = QLabel()
+        self._mode_hint.setObjectName("hint")
+        self.transcription.currentIndexChanged.connect(self._show_mode_hint)
+        self._show_mode_hint()
+
+        card, grid = _card("Dictation")
+        grid.addLayout(_field("Transcript", self.transcription), 1, 0, 1, 3)
+        grid.addLayout(_field("Language", self.dictation_language), 1, 3, 1, 3)
+        grid.addWidget(self._mode_hint, 2, 0, 1, 6)
+        grid.addLayout(_field("Model", self.dictation_model), 3, 0, 1, 3)
+        grid.addLayout(_field("Dictionary", self._dictionary_button), 3, 3, 1, 3)
+        layout.addWidget(card)
+
+        card, grid = _card("Shortcuts")
+        grid.addLayout(_field("Record", self.shortcut), 1, 0, 1, 2)
+        grid.addLayout(_field("Translate", self.translate), 1, 2, 1, 2)
+        grid.addLayout(_field("Cancel", self.cancel), 1, 4, 1, 2)
+        grid.addLayout(_field("Keys", self.style), 2, 0, 1, 3)
+        grid.addLayout(_field("Translate into", self.language), 2, 3, 1, 3)
+        layout.addWidget(card)
+
+        card, grid = _card("Microphone")
+        self.microphone.setAccessibleName("Microphone")
+        grid.addWidget(self.microphone, 1, 0, 1, 3)
+        grid.addWidget(self.enhance_audio, 1, 3, 1, 3)
+        layout.addWidget(card)
+
+        card, grid = _card("Gemini API key")
+        self.api_key.setAccessibleName("Gemini API key")
+        grid.addWidget(self.api_key, 1, 0, 1, 6)
+        layout.addWidget(card)
+
         self._save_button = QPushButton("Save")
+        self._save_button.setMinimumWidth(96)
         self._save_button.setAutoDefault(False)
         self._save_button.clicked.connect(self._save)
-        form.addRow("", self._save_button)
-        layout.addLayout(form)
-        hint = QLabel(
-            "Hold to talk records while the shortcut is down. Press to toggle starts and stops. "
-            "Smart drops filler words. Doğal keeps every word."
-        )
-        hint.setWordWrap(True)
-        hint.setFixedWidth(396)
-        hint.setStyleSheet("color: #b7bcc8;")
-        layout.addWidget(hint)
-        layout.addWidget(VersionLink())
+        footer = QHBoxLayout()
+        footer.addWidget(VersionLink())
+        footer.addStretch(1)
+        footer.addWidget(self._save_button)
+        layout.addLayout(footer)
+
+    def _show_mode_hint(self):
+        self._mode_hint.setText(TRANSCRIPTION_HINTS[self.transcription.currentData()])
 
     def set_values(self, api_key, shortcut, translate, language, cancel, dictionary_words,
                    style, transcription, microphone, dictation_language="", enhance_audio=True,
@@ -458,8 +558,8 @@ class Settings(QDialog):
     def _refresh_dictionary_button(self):
         count = len(self._pairs)
         if count == 0:
-            self._dictionary_button.setText("Open")
+            self._dictionary_button.setText("Add words")
         elif count == 1:
-            self._dictionary_button.setText("Open · 1 word")
+            self._dictionary_button.setText("Edit · 1 word")
         else:
-            self._dictionary_button.setText("Open · %d words" % count)
+            self._dictionary_button.setText("Edit · %d words" % count)
