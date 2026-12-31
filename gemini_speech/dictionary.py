@@ -1,4 +1,7 @@
+import functools
 import re
+
+from . import soundalike
 
 
 def normalize(entries):
@@ -23,7 +26,7 @@ def dump(pairs):
 
 
 def vocabulary(pairs):
-    """Correct spellings to suggest to the recognizer. Long text snippets are not vocabulary."""
+    """Correct spellings to look for by sound. Long text snippets are not vocabulary."""
     terms = {}
     for _, replacement in pairs:
         term = replacement.rstrip("'’")
@@ -33,10 +36,35 @@ def vocabulary(pairs):
 
 
 def apply(text, pairs):
-    """Replace whole matches. The match ignores case. The replacement is written as stored."""
-    pairs = normalize(pairs)
+    """Replace whole matches, then words that only sound like a dictionary term.
+
+    The match ignores case. The replacement is written as stored."""
     if not text or not pairs:
         return text
+    pattern, replacements, terms, matcher = _compiled(tuple(map(tuple, normalize(pairs))))
+    if pattern is None:
+        return text
+    done = []
+    pending = []
+    position = 0
+    for found in pattern.finditer(text):
+        replacement = replacements[found.lastindex - 1]
+        pending.append(text[position:found.start()])
+        position = found.end()
+        if replacement.rstrip("'’") in terms:
+            pending.append(replacement)
+        else:
+            # Never look for similar words inside a pasted snippet.
+            done += [matcher.apply("".join(pending)), replacement]
+            pending = []
+    pending.append(text[position:])
+    return "".join(done) + matcher.apply("".join(pending))
+
+
+@functools.lru_cache(maxsize=4)
+def _compiled(pairs):
+    if not pairs:
+        return None, (), (), None
     ordered = sorted(pairs, key=lambda item: len(item[0]), reverse=True)
     alternatives = []
     for match, _ in ordered:
@@ -44,11 +72,8 @@ def apply(text, pairs):
         end = "" if re.search(r"\w['’]$", match) else r"(?!\w)"
         alternatives.append(f"({_match_pattern(match)}){end}")
     pattern = re.compile(r"(?<!\w)(?:" + "|".join(alternatives) + ")", re.IGNORECASE)
-
-    def replace(found):
-        return ordered[found.lastindex - 1][1]
-
-    return pattern.sub(replace, text)
+    terms = vocabulary(pairs)
+    return pattern, [replacement for _, replacement in ordered], frozenset(terms), soundalike.Matcher(terms)
 
 
 def _match_pattern(match):

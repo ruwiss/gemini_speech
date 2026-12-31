@@ -12,7 +12,7 @@ After a long Smart recording, the app waits up to 12 seconds for Gemini to finis
 
 Temiz sends the finished transcript to `gemini-3.5-flash-lite`, and also to `gemini-3.1-flash-lite` when the first is slow or fails. This uses extra API quota and usually adds about a second, up to 8. The app compares each part of the answer with the original. A part that fails or changes too much is pasted as spoken, and the indicator says so.
 
-The correct spellings in your dictionary are also sent to Gemini as vocabulary hints for dictation. Entries longer than five words or 60 characters are only used for replacement.
+The dictionary stays on your computer and is not sent to Gemini, because unclear audio could make Gemini write dictionary words you never said. After transcription, the app applies your replacements and also corrects words that sound like your correct spellings, including Turkish suffixes: `Cloud kodda` becomes `Claude Code'da`. Entries longer than five words or 60 characters are only used for exact replacement.
 
 ### Connection failures and recovery
 

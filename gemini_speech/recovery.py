@@ -12,14 +12,12 @@ class SavedAudio:
     mode: str
     dictation_language: str
     enhance_audio: bool
-    vocabulary: tuple = ()
     clean: bool = False
 
     def retry(self, key, model):
         live = speech.LiveSession(
             key, self.language, self.mode, dictation_language=self.dictation_language,
             enhance_audio=self.enhance_audio, dictation_model=model,
-            vocabulary=self.vocabulary,
         )
         live.open()
         recording = Recording(live, self.clean)
@@ -78,7 +76,7 @@ class Recording:
         live = self.live
         return SavedAudio(bytes(self._pcm), live._language, live._mode,
                           live._dictation_language, live._enhance_audio,
-                          live._vocabulary, self.clean)
+                          self.clean)
 
     def cancel(self):
         self.cancelled = True
@@ -99,7 +97,6 @@ class Recording:
         self.live = speech.LiveSession(
             old._key, mode=old._mode, dictation_language=old._dictation_language,
             enhance_audio=old._enhance_audio, dictation_model=model,
-            vocabulary=old._vocabulary,
         )
         if self.cancelled:
             return False

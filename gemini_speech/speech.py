@@ -33,13 +33,12 @@ DICTATION_MODELS = {
 
 class LiveSession:
     def __init__(self, api_key, language="", mode="SMART", *, dictation_language="",
-                 enhance_audio=True, dictation_model=DEFAULT_DICTATION_MODEL, vocabulary=()):
+                 enhance_audio=True, dictation_model=DEFAULT_DICTATION_MODEL):
         self._key = (api_key or "").strip()
         self._language = (language or "").strip()
         self._mode = "VERBATIM" if str(mode).strip().upper() == "VERBATIM" else "SMART"
         self._dictation_language = dictation_language
         self._dictation_model = dictation_model
-        self._vocabulary = tuple(vocabulary)
         self._enhance_audio = enhance_audio
         self._lock = threading.Lock()
         self._queue = queue.Queue()
@@ -370,8 +369,8 @@ class LiveSession:
         transcription = {"mode": self._mode}
         if self._dictation_language:
             transcription["languageCodes"] = [self._dictation_language]
-        if self._vocabulary:
-            transcription["customVocabulary"] = list(self._vocabulary)
+        # Never send the dictionary as customVocabulary. On unclear audio the model
+        # writes those terms as if they were spoken. dictionary.apply corrects them locally.
         return {
             "setup": {
                 "model": "models/" + self._dictation_model,

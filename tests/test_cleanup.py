@@ -70,7 +70,7 @@ class CleanTests(unittest.TestCase):
 
 class RecordingTests(unittest.TestCase):
     def finish(self, clean, error=""):
-        live = speech.LiveSession("key", mode="VERBATIM", vocabulary=("Kubernetes",))
+        live = speech.LiveSession("key", mode="VERBATIM")
         live.text, live.error = "ıı merhaba", error
         recording = recovery.Recording(live, clean)
         with patch.object(speech.LiveSession, "open"), \
@@ -82,11 +82,10 @@ class RecordingTests(unittest.TestCase):
         self.assertFalse(self.finish(False)[2].called)
         self.assertFalse(self.finish(True, "api key")[2].called)
 
-    def test_manual_retry_keeps_mode_and_vocabulary(self):
+    def test_manual_retry_keeps_mode(self):
         with patch.object(speech.LiveSession, "open"):
             retry = self.finish(True)[0].save().retry("key", speech.DEFAULT_DICTATION_MODEL)
         self.assertTrue(retry.clean)
-        self.assertEqual(retry.live._vocabulary, ("Kubernetes",))
 
 
 class VocabularyTests(unittest.TestCase):
@@ -95,9 +94,7 @@ class VocabularyTests(unittest.TestCase):
                  ("imza", "Saygılarımla ve iyi çalışmalar dilerim efendim")]
         self.assertEqual(dictionary.vocabulary(pairs), ("Kubernetes", "GitHub"))
 
-    def test_setup_sends_terms_for_dictation_only(self):
-        setup = speech.LiveSession("key", vocabulary=("GitHub",))._setup_message()["setup"]
-        self.assertEqual(setup["inputAudioTranscription"]["customVocabulary"], ["GitHub"])
-        setup = speech.LiveSession("key", "en", vocabulary=("GitHub",))._setup_message()["setup"]
-        self.assertEqual(setup["inputAudioTranscription"], {})
-        self.assertNotIn("customVocabulary", speech.LiveSession("key")._setup_message()["setup"]["inputAudioTranscription"])
+    def test_dictionary_is_never_sent_to_the_recognizer(self):
+        for mode in ("SMART", "VERBATIM"):
+            setup = speech.LiveSession("key", mode=mode)._setup_message()["setup"]
+            self.assertEqual(setup["inputAudioTranscription"], {"mode": mode})

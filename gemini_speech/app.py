@@ -352,7 +352,6 @@ class GeminiSpeech(QObject):
             and warm._dictation_language == self.dictation_language
             and warm._dictation_model == self.dictation_model
             and warm._enhance_audio == self.enhance_audio
-            and warm._vocabulary == dictionary.vocabulary(self.dictionary)
         )
 
     def _open_dictation(self):
@@ -360,7 +359,6 @@ class GeminiSpeech(QObject):
             self.api_key, mode=self._transcription_mode(),
             dictation_language=self.dictation_language, enhance_audio=self.enhance_audio,
             dictation_model=self.dictation_model,
-            vocabulary=dictionary.vocabulary(self.dictionary),
         )
         live.open()
         return live
